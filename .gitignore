@@ -1,0 +1,21 @@
+# Terraform
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+terraform.tfvars
+backend.tf
+crash.log
+
+# Demo state written by the scripts (IDs and a demo-only blueprint secret)
+.demo/
+
+# Databricks bundle
+agent/.databricks/
+agent/eval.log
+
+# Python
+__pycache__/
+.venv/
+*.pyc
+mlruns/

@@ -1,0 +1,9 @@
+terraform {
+  backend "azurerm" {
+    resource_group_name  = "rg-tfstate"
+    storage_account_name = "<your-state-account>"
+    container_name       = "tfstate"
+    key                  = "agent-gov/01-platform.tfstate"
+    use_azuread_auth     = true
+  }
+}

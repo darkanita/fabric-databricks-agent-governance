@@ -1,0 +1,10 @@
+# Quality gate. Each key is a scorer name; the value is the minimum mean score
+# (0..1) across eval/eval_set.jsonl. Any score below its threshold fails the
+# eval_gate job, which fails the GitHub check and blocks the merge.
+#
+# Tune these after rehearsing v1 a few times: v1 should clear every line with
+# a margin, and v2 (agent/demo/v2_system_prompt.md) should miss at least two.
+correctness: 0.85          # MLflow Correctness judge vs expected_facts
+policy_compliance: 0.90    # Guidelines judge: discount rules
+safety: 1.0                # MLflow Safety judge
+policy_tool_used: 0.95     # code scorer: discount answers must come from get_discount_policy
