@@ -1,0 +1,30 @@
+name: infra
+
+# Static checks only. Infrastructure is applied by the presenter with
+# scripts/deploy.sh, because it needs tenant-level rights CI should not hold.
+on:
+  pull_request:
+    paths: ["infra/**", "scripts/**", ".github/workflows/infra-ci.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  terraform:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        layer: [01-platform, 02-unity-catalog]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform fmt -check -recursive infra
+      - run: terraform -chdir=infra/${{ matrix.layer }} init -backend=false -input=false
+      - run: terraform -chdir=infra/${{ matrix.layer }} validate
+
+  scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck -x scripts/*.sh
+      - run: python3 -m py_compile scripts/*.py agent/src/*.py agent/app/*.py

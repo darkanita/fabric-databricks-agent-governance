@@ -1,0 +1,48 @@
+# Declarative Automation Bundle (formerly Databricks Asset Bundles) for the agent.
+#
+#   databricks bundle deploy -t staging   # every pull request
+#   databricks bundle run   eval_gate -t staging --params git_sha=abc123
+#   databricks bundle deploy -t prod      # on merge to main
+#
+# Values for the variables come from scripts/deploy.sh (Terraform outputs)
+# or from GitHub repository variables in CI.
+bundle:
+  name: agent-governance-demo
+
+variables:
+  catalog:
+    description: Unity Catalog catalog created by infra/02-unity-catalog
+    default: agent_gov
+  warehouse_id:
+    description: SQL warehouse ID (tools and UC trace storage)
+  model_service:
+    description: Unity Gateway model service full name, e.g. agent_gov.agent.agent_llm
+    default: agent_gov.agent.agent_llm
+  experiment_name:
+    description: MLflow experiment; traces are stored in <catalog>.ops
+    default: /Shared/agent-governance-demo
+  agent_version:
+    description: Label shown in traces, Agent 365 telemetry and cost reports
+    default: dev
+  ci_client_id:
+    description: Application ID of the CI service principal (gets the same row access as the apps)
+    default: ""
+
+include:
+  - resources/*.yml
+
+targets:
+  staging:
+    mode: production
+    default: true
+    workspace:
+      root_path: /Workspace/Shared/.bundle/${bundle.name}/staging
+    variables:
+      agent_version: staging-dev
+
+  prod:
+    mode: production
+    workspace:
+      root_path: /Workspace/Shared/.bundle/${bundle.name}/prod
+    variables:
+      agent_version: prod-dev

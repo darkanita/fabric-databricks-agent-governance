@@ -1,0 +1,77 @@
+resources:
+  jobs:
+    # Creates tables, tools, row filter, column mask, experiment and grants.
+    # Also the "reset" for the demo: it rewrites the seed data every run.
+    setup:
+      name: agent-gov-setup-${bundle.target}
+      parameters:
+        - name: reset
+          default: "true"
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "4"
+            dependencies:
+              - "mlflow[databricks]>=3.14"
+              - "databricks-sdk>=0.70"
+      tasks:
+        - task_key: setup
+          environment_key: default
+          spark_python_task:
+            python_file: ../src/setup_demo.py
+            parameters:
+              - --catalog
+              - ${var.catalog}
+              - --model-service
+              - ${var.model_service}
+              - --experiment
+              - ${var.experiment_name}
+              - --eval-set
+              - ${workspace.file_path}/eval/eval_set.jsonl
+              - --app-names
+              - agent-gov-staging,agent-gov-prod
+              - --ci-client-id
+              - ${var.ci_client_id}
+              - --reset
+              - "{{job.parameters.reset}}"
+
+    # The quality gate. Fails (non-zero exit) when any judge score is below
+    # eval/thresholds.yml, which turns the GitHub check red.
+    eval_gate:
+      name: agent-gov-eval-gate-${bundle.target}
+      parameters:
+        - name: git_sha
+          default: local
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "4"
+            dependencies:
+              - "mlflow[databricks]>=3.14"
+              - "databricks-sdk>=0.70"
+              - "openai>=1.60"
+              - "pyyaml"
+      tasks:
+        - task_key: evaluate
+          environment_key: default
+          spark_python_task:
+            python_file: ../src/run_eval.py
+            parameters:
+              - --app-dir
+              - ${workspace.file_path}/app
+              - --eval-set
+              - ${workspace.file_path}/eval/eval_set.jsonl
+              - --thresholds
+              - ${workspace.file_path}/eval/thresholds.yml
+              - --catalog
+              - ${var.catalog}
+              - --model-service
+              - ${var.model_service}
+              - --warehouse-id
+              - ${var.warehouse_id}
+              - --experiment
+              - ${var.experiment_name}
+              - --target
+              - ${bundle.target}
+              - --git-sha
+              - "{{job.parameters.git_sha}}"

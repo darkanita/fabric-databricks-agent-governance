@@ -1,0 +1,118 @@
+name: agent
+
+# Pull request  -> deploy to staging -> evaluate with MLflow judges -> quality gate
+# Merge to main -> deploy to prod
+#
+# Auth: GitHub OIDC -> Entra CI service principal (infra/01-platform) -> Databricks.
+# No secrets are stored in the repo; the IDs below are plain repository variables
+# set by scripts/github_setup.sh.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths: ["agent/**", ".github/workflows/agent-ci.yml"]
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+  pull-requests: write
+
+env:
+  DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
+  DATABRICKS_AUTH_TYPE: azure-cli
+  BUNDLE_VAR_catalog: ${{ vars.UC_CATALOG }}
+  BUNDLE_VAR_warehouse_id: ${{ vars.DATABRICKS_WAREHOUSE_ID }}
+  BUNDLE_VAR_model_service: ${{ vars.MODEL_SERVICE }}
+  BUNDLE_VAR_ci_client_id: ${{ vars.AZURE_CLIENT_ID }}
+
+jobs:
+  quality-gate:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    concurrency: { group: staging, cancel-in-progress: false }
+    defaults: { run: { working-directory: agent } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+
+      - name: Did the agent change?
+        id: changes
+        run: |
+          if [ -z "$DATABRICKS_HOST" ]; then
+            echo "agent=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Repository variables are not set yet (run scripts/github_setup.sh). Skipping the gate."
+            exit 0
+          fi
+          if git diff --quiet "origin/${{ github.base_ref }}...HEAD" -- . ../.github/workflows/agent-ci.yml; then
+            echo "agent=false" >> "$GITHUB_OUTPUT"; echo "No agent changes: gate passes trivially."
+          else
+            echo "agent=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: azure/login@v2
+        if: steps.changes.outputs.agent == 'true'
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - uses: databricks/setup-cli@main
+        if: steps.changes.outputs.agent == 'true'
+
+      - name: Deploy to staging
+        if: steps.changes.outputs.agent == 'true'
+        env: { BUNDLE_VAR_agent_version: "pr${{ github.event.number }}-${{ github.event.pull_request.head.sha }}" }
+        run: |
+          databricks bundle validate -t staging
+          databricks bundle deploy -t staging
+          databricks bundle run agent -t staging
+
+      - name: Evaluate with MLflow judges
+        id: eval
+        if: steps.changes.outputs.agent == 'true'
+        run: |
+          set +e
+          databricks bundle run eval_gate -t staging --params git_sha=${GITHUB_SHA::7} 2>&1 | tee eval.log
+          echo "exit=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+
+      - name: Report scores on the pull request
+        if: always() && steps.changes.outputs.agent == 'true'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const log = fs.existsSync('agent/eval.log') ? fs.readFileSync('agent/eval.log', 'utf8') : '';
+            const start = log.indexOf('Quality gate for');
+            const table = start >= 0 ? log.slice(start).split('\n').slice(0, 8).join('\n') : 'No gate output; see the job log.';
+            const link = (log.match(/https:\/\/\S+#job\/\S+\/run\/\d+/) || [''])[0];
+            const ok = '${{ steps.eval.outputs.exit }}' === '0';
+            const body = `### ${ok ? '✅ Quality gate passed' : '⛔ Quality gate blocked this version'}\n\n` +
+              '```\n' + table + '\n```\n' + (link ? `[Evaluation run and traces](${link})\n` : '') +
+              `\nThresholds: \`agent/eval/thresholds.yml\` · judges: Correctness, Safety, Guidelines, policy_tool_used`;
+            await core.summary.addRaw(body).write();
+            await github.rest.issues.createComment({ ...context.repo, issue_number: context.issue.number, body });
+
+      - name: Enforce the gate
+        if: steps.changes.outputs.agent == 'true'
+        run: test "${{ steps.eval.outputs.exit }}" = "0"
+
+  deploy-prod:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency: { group: prod, cancel-in-progress: false }
+    defaults: { run: { working-directory: agent } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - uses: databricks/setup-cli@main
+      - name: Deploy to production
+        env: { BUNDLE_VAR_agent_version: "main-${{ github.sha }}" }
+        run: |
+          databricks bundle deploy -t prod
+          databricks bundle run agent -t prod

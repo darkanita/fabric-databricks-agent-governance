@@ -1,0 +1,39 @@
+resources:
+  apps:
+    agent:
+      # agent-gov-staging and agent-gov-prod live side by side in one workspace.
+      name: agent-gov-${bundle.target}
+      description: "Sales-ops agent (${var.agent_version}) - One Governance, Two Platforms demo"
+      source_code_path: ../app
+
+      config:
+        command: ["python", "app.py"]
+        env:
+          - name: AGENT_VERSION
+            value: ${var.agent_version}
+          - name: AGENT_TARGET
+            value: ${bundle.target}
+          - name: UC_CATALOG
+            value: ${var.catalog}
+          - name: MODEL_SERVICE
+            value: ${var.model_service}
+          - name: SQL_WAREHOUSE_ID
+            value_from: sql-warehouse
+          - name: MLFLOW_TRACING_SQL_WAREHOUSE_ID
+            value_from: sql-warehouse
+          - name: MLFLOW_TRACKING_URI
+            value: databricks
+          - name: MLFLOW_EXPERIMENT_NAME
+            value: ${var.experiment_name}
+          - name: MLFLOW_ENABLE_ASYNC_TRACE_LOGGING
+            value: "true"
+
+      resources:
+        - name: sql-warehouse
+          sql_warehouse:
+            id: ${var.warehouse_id}
+            permission: CAN_USE
+
+      permissions:
+        - level: CAN_USE
+          group_name: users
